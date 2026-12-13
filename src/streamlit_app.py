@@ -2,14 +2,15 @@ import json
 import time
 import html
 import streamlit as st
-from planner_service import generate_plan
-from evaluation.submission_protection import SubmissionProtection
 import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.planner_service import generate_plan
+from evaluation.submission_protection import SubmissionProtection
 
 st.set_page_config(page_title="AI Task Planner Agent", layout="centered")
 
