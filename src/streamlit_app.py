@@ -3,6 +3,13 @@ import time
 import html
 import streamlit as st
 from planner_service import generate_plan
+from evaluation.submission_protection import SubmissionProtection
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 st.set_page_config(page_title="AI Task Planner Agent", layout="centered")
 
@@ -470,6 +477,13 @@ if "last_submit_ts" not in st.session_state:
 
 COOLDOWN_SECONDS = 1.5
 
+if "submission_guard" not in st.session_state:
+    st.session_state.submission_guard = SubmissionProtection(COOLDOWN_SECONDS)
+
+submission_guard = st.session_state.submission_guard
+submission_guard.is_generating = st.session_state.is_generating
+submission_guard.last_submit_ts = st.session_state.last_submit_ts
+
 generate_clicked = st.button(
     "Generate Plan",
     type="primary",
@@ -477,21 +491,21 @@ generate_clicked = st.button(
 )
 
 if generate_clicked:
-    now = time.time()
+    accepted, reason = submission_guard.submit(user_goal)
 
-    if st.session_state.is_generating:
+    if reason == "in_flight":
         st.info("A plan is already being generated. Please wait.")
         st.stop()
 
-    if now - st.session_state.last_submit_ts < COOLDOWN_SECONDS:
+    if reason == "cooldown":
         st.warning("Please wait a moment before submitting again.")
         st.stop()
 
-    if not user_goal.strip():
+    if reason == "empty_goal":
         st.warning("Please enter a goal first.")
-    else:
+    elif accepted:
         st.session_state.is_generating = True
-        st.session_state.last_submit_ts = now
+        st.session_state.last_submit_ts = submission_guard.last_submit_ts
 
         status_placeholder = st.empty()
         status_placeholder.info("🔄 Calling API and generating your plan...")
@@ -533,4 +547,5 @@ if generate_clicked:
                 st.code(json.dumps(plan, indent=2, ensure_ascii=False), language="json")
             st.markdown("</div>", unsafe_allow_html=True)
         finally:
+            submission_guard.finish()
             st.session_state.is_generating = False

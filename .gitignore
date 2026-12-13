@@ -1,5 +1,10 @@
 src/.env
+.env
+.env.*
+*.env
 venv/
+.venv/
 __pycache__/
 *.pyc
 .vscode/
+evaluation/results/

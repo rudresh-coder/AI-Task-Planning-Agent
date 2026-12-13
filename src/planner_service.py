@@ -19,10 +19,37 @@ def _strip_code_fence(raw: str) -> str:
     return text
 
 
+def parse_plan_response(raw: object) -> dict:
+    """Parse one production model response using the application's JSON rules."""
+    text = str(raw).strip()
+    if not text:
+        raise ValueError("Model returned an empty response")
+    text = _strip_code_fence(text)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Model did not return valid JSON. Output: {raw}") from exc
+    return data
+
+
+def validate_plan_schema(data: object) -> bool:
+    """Apply the exact production schema: three lists containing only strings."""
+    return (
+        isinstance(data, dict)
+        and set(data.keys()) == {"agenda", "checklist", "timeline"}
+        and all(
+            isinstance(data[key], list)
+            and all(isinstance(item, str) for item in data[key])
+            for key in ("agenda", "checklist", "timeline")
+        )
+        and all(len(data[key]) > 0 for key in ("agenda", "checklist", "timeline"))
+    )
+
+
 def generate_plan(user_goal: str) -> dict:
     from crewai import Agent, Task, Crew 
 
-    llm_model = os.getenv("MODEL", "groq/llama-3.1-8b-instant")
+    llm_model = os.getenv("MODEL", "groq/openai/gpt-oss-120b")
 
     planner_agent = Agent(
         role="Task Planning Agent",
@@ -141,32 +168,23 @@ def generate_plan(user_goal: str) -> dict:
     try:
         result = crew.kickoff()
     except Exception as exc:
+        message = str(exc).strip()
         raise RuntimeError(
             "Failed to execute planning workflow due to an API/service issue. "
-            "Please try again in a moment."
+            f"Underlying error [{type(exc).__name__}]: {message}"
         ) from exc
 
-    raw = _strip_code_fence(str(result))
-
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Model did not return valid JSON. Output: {result}") from exc
+        data = parse_plan_response(result)
+    except ValueError:
+        raise
 
-    is_valid_schema = (
-        isinstance(data, dict)
-        and set(data.keys()) == {"agenda", "checklist", "timeline"}
-        and all(
-            isinstance(data[key], list)
-            and all(isinstance(item, str) for item in data[key])
-            for key in data
-        )
-    )
-
-    if not is_valid_schema:
+    if not validate_plan_schema(data):
         raise ValueError(
             "Invalid JSON schema returned: "
             + json.dumps(data, indent=2, ensure_ascii=False)
         )
 
     return data
+
+EVAL_WORKFLOW_INTERVAL=60
