@@ -21,6 +21,7 @@ from planner_service import generate_plan, parse_plan_response, validate_plan_sc
 from .config import (
     EVAL_CALIBRATION_PROMPTS,
     EVAL_MAX_RETRIES,
+    EVAL_PROMPTS_PER_DAY,
     EVAL_SAFETY_MARGIN,
     EVAL_WORKFLOW_INTERVAL,
     MODEL,
@@ -269,7 +270,7 @@ def generate_summary(run: RunPersistence, prompts: list[dict], results: list[dic
     save_metrics(run.metrics_path, metrics)
 
 
-def run_benchmark(mode: str, limit: int | None, resume: bool = False, recover_ledger: bool = False, generate: Callable[[str], dict] | None = None) -> RunPersistence:
+def run_benchmark(mode: str, limit: int | None, resume: bool = False, recover_ledger: bool = False, generate: Callable[[str], dict] | None = None, batch: bool = False, category: str | None = None) -> RunPersistence:
     prompts = load_prompts()
     tracker = UsageTracker(LEDGER_PATH)
     if not recover_ledger:
@@ -287,6 +288,9 @@ def run_benchmark(mode: str, limit: int | None, resume: bool = False, recover_le
         planned_ids = set()
         remaining = prompts
 
+    if category:
+        remaining = [prompt for prompt in remaining if prompt["category"] == category]
+
     if mode == "calibration":
         selected = remaining[:EVAL_CALIBRATION_PROMPTS]
     elif mode == "smoke":
@@ -295,6 +299,9 @@ def run_benchmark(mode: str, limit: int | None, resume: bool = False, recover_le
         selected = remaining[:10]
     else:
         selected = remaining[:100]
+    if batch:
+        limit = EVAL_PROMPTS_PER_DAY
+
     if limit is not None:
         selected = selected[:limit]
 
@@ -302,6 +309,7 @@ def run_benchmark(mode: str, limit: int | None, resume: bool = False, recover_le
     print(f"Mode: {mode}")
     print(f"Run ID: {run.run_id}")
     print(f"Prompts planned: {len(selected)}")
+    print(f"Category: {category or 'all'}")
     status = limiter.status()
     print(f"Recorded rolling-minute usage: requests={status['minute_requests']}, tokens={status['minute_tokens']}")
     print(f"Recorded rolling-24-hour usage: requests={status['day_requests']}, tokens={status['day_tokens']}")
@@ -359,6 +367,14 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--recover-ledger", action="store_true", help="Explicitly acknowledge and replace a corrupted usage ledger")
+    parser.add_argument("--batch", action="store_true", help="Run at most the configured prompts-per-day batch size")
+    parser.add_argument("--category", choices=[
+        "Personal Productivity",
+        "Study and Learning Plans",
+        "Software and Project Planning",
+        "Event and Workshop Planning",
+        "Business and Product Launch Planning",
+    ], default=None)
     args = parser.parse_args()
 
     for warning in warnings_for_config():
@@ -369,7 +385,7 @@ def main() -> None:
         print("Explicit recovery: usage ledger reset to an empty array. Unknown prior usage is not recoverable.")
 
     try:
-        run_benchmark(args.mode, args.limit, resume=args.resume)
+        run_benchmark(args.mode, args.limit, resume=args.resume, batch=args.batch, category=args.category)
     except LedgerRecoveryRequired as exc:
         print(str(exc))
         print("Run again with --recover-ledger only after confirming it is safe to reset unknown usage.")
